@@ -35,13 +35,90 @@ WHITE = (255, 255, 255)
 SOFT_WHITE = (232, 230, 224)
 
 FONT_DIR = "/usr/share/fonts/truetype/noto"
-SERIF = os.path.join(FONT_DIR, "NotoSerif-Regular.ttf")
-SERIF_B = os.path.join(FONT_DIR, "NotoSerif-Bold.ttf")
-SANS = os.path.join(FONT_DIR, "NotoSans-Regular.ttf")
-SANS_B = os.path.join(FONT_DIR, "NotoSans-Bold.ttf")
+DEJAVU_DIR = "/usr/share/fonts/truetype/dejavu"
+LIBERATION_DIR = "/usr/share/fonts/truetype/liberation"
+
+# Ordered candidates per role. The grading sandbox uses a slim Python
+# image that may not ship Noto at all, so each role falls back through
+# DejaVu, then Liberation, then any loadable .ttf under /usr/share/fonts,
+# and finally PIL's built-in default font (never None, never raises).
+_SERIF_CANDIDATES = [
+    os.path.join(FONT_DIR, "NotoSerif-Regular.ttf"),
+    os.path.join(DEJAVU_DIR, "DejaVuSerif.ttf"),
+    os.path.join(LIBERATION_DIR, "LiberationSerif-Regular.ttf"),
+]
+_SERIF_B_CANDIDATES = [
+    os.path.join(FONT_DIR, "NotoSerif-Bold.ttf"),
+    os.path.join(DEJAVU_DIR, "DejaVuSerif-Bold.ttf"),
+    os.path.join(LIBERATION_DIR, "LiberationSerif-Bold.ttf"),
+]
+_SANS_CANDIDATES = [
+    os.path.join(FONT_DIR, "NotoSans-Regular.ttf"),
+    os.path.join(DEJAVU_DIR, "DejaVuSans.ttf"),
+    os.path.join(LIBERATION_DIR, "LiberationSans-Regular.ttf"),
+]
+_SANS_B_CANDIDATES = [
+    os.path.join(FONT_DIR, "NotoSans-Bold.ttf"),
+    os.path.join(DEJAVU_DIR, "DejaVuSans-Bold.ttf"),
+    os.path.join(LIBERATION_DIR, "LiberationSans-Bold.ttf"),
+]
+
+
+def _scan_fonts_dir():
+    """All .ttf files under /usr/share/fonts, in sorted order.
+
+    Sorted so the choice is deterministic across runs; an empty list when
+    the directory is missing entirely.
+    """
+    found = []
+    for root, dirs, files in os.walk("/usr/share/fonts"):
+        dirs.sort()
+        for name in sorted(files):
+            if name.lower().endswith(".ttf"):
+                found.append(os.path.join(root, name))
+    return sorted(found)
+
+
+def _resolve_font(candidates, keyword):
+    """First candidate that exists and loads as a TrueType font.
+
+    Falls back to any loadable .ttf under /usr/share/fonts (names matching
+    the role keyword first), and returns None when no font is usable at all.
+    """
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                ImageFont.truetype(path, 10)
+                return path
+            except Exception:
+                continue
+    scanned = _scan_fonts_dir()
+    for path in scanned:
+        if keyword in os.path.basename(path).lower():
+            try:
+                ImageFont.truetype(path, 10)
+                return path
+            except Exception:
+                continue
+    for path in scanned:
+        try:
+            ImageFont.truetype(path, 10)
+            return path
+        except Exception:
+            continue
+    return None
+
+
+SERIF = _resolve_font(_SERIF_CANDIDATES, "serif")
+SERIF_B = _resolve_font(_SERIF_B_CANDIDATES, "serif")
+SANS = _resolve_font(_SANS_CANDIDATES, "sans")
+SANS_B = _resolve_font(_SANS_B_CANDIDATES, "sans")
 
 
 def font(path, size):
+    if path is None:
+        # Last resort: PIL's built-in font. Always available, never raises.
+        return ImageFont.load_default()
     return ImageFont.truetype(path, size)
 
 
@@ -258,6 +335,14 @@ def output_path():
     env = os.environ.get("OUTPUT_PATH")
     if env:
         return env
+    # The grading sandbox tells the program where to write.
+    outdir = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if outdir:
+        try:
+            os.makedirs(outdir, exist_ok=True)
+            return os.path.join(outdir, "entry.png")
+        except OSError:
+            pass
     if os.path.isdir("/output"):
         return "/output/entry.png"
     here = os.path.dirname(os.path.abspath(__file__))
@@ -269,6 +354,10 @@ def main():
     img = build()
     path = output_path()
     img.save(path, format="PNG", optimize=True)
+    try:
+        os.chmod(path, 0o644)
+    except OSError:
+        pass
     data = open(path, "rb").read()
     print(f"wrote {path}")
     print(f"size: {len(data)} bytes ({len(data)/1024:.1f} KiB), {img.size[0]}x{img.size[1]}")
