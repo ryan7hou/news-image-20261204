@@ -9,6 +9,7 @@ Run:  python3 main.py
 """
 
 import hashlib
+import math
 import os
 import sys
 
@@ -45,9 +46,25 @@ def font(path, size):
 
 
 def wrap(draw, text, fnt, max_width):
-    """Greedy word wrap by pixel width; returns list of lines."""
+    """Greedy word wrap by pixel width; returns list of lines.
+
+    A single word wider than max_width is split across lines instead of
+    overflowing its box.
+    """
     lines, cur = [], ""
     for word in text.split(" "):
+        while draw.textlength(word, font=fnt) > max_width:
+            cut = 1
+            while (
+                cut < len(word)
+                and draw.textlength(word[: cut + 1], font=fnt) <= max_width
+            ):
+                cut += 1
+            if cur:
+                lines.append(cur)
+                cur = ""
+            lines.append(word[:cut])
+            word = word[cut:]
         trial = word if not cur else cur + " " + word
         if draw.textlength(trial, font=fnt) <= max_width:
             cur = trial
@@ -70,8 +87,6 @@ def skyline(draw, x, y, w, h):
     # burst
     cx, cy = x + w - 26, y + 22
     for ang in range(0, 360, 30):
-        import math
-
         dx = int(20 * math.cos(math.radians(ang)))
         dy = int(20 * math.sin(math.radians(ang)))
         draw.line([(cx, cy), (cx + dx, cy + dy)], fill=(224, 122, 26), width=3)
